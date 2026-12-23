@@ -5,16 +5,17 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const API_PORT = 8001, WEB_PORT = 5174;
+const API_PORT = 8001, WEB_PORT = 5174, AUTH_PORT = 8002;
 const backend = path.join(__dirname, "..", "backend");
 const venv = path.join(backend, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 const python = process.env.PYTHON || (fs.existsSync(venv) ? venv : "python");
 const db = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "nagaria-e2e-")), "e2e.db");
 
-// Test-only admin for the throwaway database above (same pattern as backend/tests/conftest.py).
+// Test-only admin for the throwaway database above. Sign-in goes through fake-supabase.js, a local stand-in
+// for Supabase Auth that the backend verifies tokens against exactly as it would the real project.
 process.env.E2E_ADMIN_EMAIL = "e2e-admin@example.com";
-process.env.E2E_ADMIN_PASSWORD = "e2e-admin-pass-123";
 process.env.E2E_API = `http://localhost:${API_PORT}`;
+process.env.E2E_AUTH = `http://127.0.0.1:${AUTH_PORT}`;
 
 module.exports = defineConfig({
   testDir: "tests",
@@ -26,13 +27,20 @@ module.exports = defineConfig({
          channel: process.env.CI ? undefined : "chrome" },
   webServer: [
     {
+      command: `node fake-supabase.js ${AUTH_PORT}`,
+      cwd: __dirname,
+      url: `${process.env.E2E_AUTH}/health`,
+      reuseExistingServer: false,
+    },
+    {
       command: `"${python}" -m uvicorn app.main:app --port ${API_PORT}`,
       cwd: backend,
       url: `http://localhost:${API_PORT}/health`,
       env: { ...process.env, APP_ENV: "development", DATABASE_URL: `sqlite:///${db}`, AI_ENABLED: "false",
              CORS_ORIGINS: `http://localhost:${WEB_PORT}`, FRONTEND_URL: `http://localhost:${WEB_PORT}`,
              PUBLIC_API_URL: `http://localhost:${API_PORT}`,
-             ADMIN_EMAIL: process.env.E2E_ADMIN_EMAIL, ADMIN_PASSWORD: process.env.E2E_ADMIN_PASSWORD },
+             SUPABASE_URL: process.env.E2E_AUTH, SUPABASE_PUBLISHABLE_KEY: "e2e-publishable-key",
+             ADMIN_EMAIL: process.env.E2E_ADMIN_EMAIL },
       reuseExistingServer: false,
     },
     {

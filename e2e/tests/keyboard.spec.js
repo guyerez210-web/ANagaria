@@ -1,5 +1,5 @@
 // Keyboard and screen-reader behaviour that axe cannot check.
-const { test, expect, API } = require("./fixtures");
+const { test, expect, adminSession, API } = require("./fixtures");
 
 test("קישור דילוג מעביר את הפוקוס לתוכן הראשי", async ({ page }) => {
   await page.goto("/index.html");
@@ -67,9 +67,9 @@ test("פנייה בנושא נגישות: שגיאות, שליחה, והופעה
   await expect(page.locator("#f-done")).toBeFocused();
   await expect(page.locator("#f-done")).toContainText("הפנייה התקבלה");
 
-  const login = await request.post(`${API}/api/v1/auth/login`, {
-    data: { email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_ADMIN_PASSWORD } });
-  const { token } = await login.json();
-  const list = await (await request.get(`${API}/api/v1/admin/accessibility`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  const { session } = await adminSession(request);
+  const res = await request.get(`${API}/api/v1/admin/accessibility`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+  expect(res.ok()).toBeTruthy();
+  const list = await res.json();
   expect(list.some((r) => r.message === "כפתור בלי תווית בעמוד הקטלוג" && r.status === "open")).toBe(true);
 });

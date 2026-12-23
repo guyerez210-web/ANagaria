@@ -42,6 +42,7 @@ test.describe("ניהול", () => {
     test(`axe: ניהול · ${tab}`, async ({ page }) => {
       await page.goto(`/admin.html?tab=${tab}`);
       await page.locator("#view :is(table, p, form, .chips)").first().waitFor();
+      await expect(page.getByRole("navigation", { name: "ראשי" }).getByRole("link", { name: "ניהול" })).toBeVisible();
       expect(await axeViolations(page)).toEqual([]);
     });
   }

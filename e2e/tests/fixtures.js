@@ -1,4 +1,4 @@
-// Shared fixtures: point the static frontend at the test backend, axe scans, admin login.
+// Shared fixtures: point the static frontend at the test backend, axe scans, admin sign-in.
 const base = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 
@@ -22,12 +22,28 @@ async function axeViolations(page, { exclude = [] } = {}) {
   return violations.map((v) => `${v.impact} ${v.id}: ${v.help} → ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")}`);
 }
 
-async function loginAsAdmin(page) {
-  const res = await page.request.post(`${API}/api/v1/auth/login`, {
-    data: { email: process.env.E2E_ADMIN_EMAIL, password: process.env.E2E_ADMIN_PASSWORD } });
+/** An access token for the e2e admin, signed by fake-supabase.js, plus the profile the backend makes for it. */
+async function adminSession(request) {
+  const res = await request.get(`${process.env.E2E_AUTH}/e2e/token?email=${encodeURIComponent(process.env.E2E_ADMIN_EMAIL)}`);
   base.expect(res.ok()).toBeTruthy();
-  const { token, user } = await res.json();
-  await page.addInitScript(([t, u]) => { localStorage.setItem("token", t); localStorage.setItem("user", u); }, [token, JSON.stringify(user)]);
+  const session = await res.json();
+  const me = await request.get(`${API}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+  base.expect(me.ok()).toBeTruthy();
+  return { session, user: await me.json() };
 }
 
-module.exports = { test, expect: base.expect, axeViolations, loginAsAdmin, API };
+/** Signs the page in as admin: a stored Supabase session, and a stub of the Supabase library that serves it. */
+async function loginAsAdmin(page) {
+  const { session, user } = await adminSession(page.request);
+  await page.addInitScript(([s, u]) => {
+    localStorage.setItem("sb-e2e-auth-token", JSON.stringify(s));
+    localStorage.setItem("user", u);
+    const stored = () => JSON.parse(localStorage.getItem("sb-e2e-auth-token") || "null");
+    window.supabase = { createClient: () => ({ auth: {
+      getSession: async () => ({ data: { session: stored() }, error: null }),
+      signOut: async () => { localStorage.removeItem("sb-e2e-auth-token"); return { error: null }; },
+    } }) };
+  }, [session, JSON.stringify(user)]);
+}
+
+module.exports = { test, expect: base.expect, axeViolations, adminSession, loginAsAdmin, API };
