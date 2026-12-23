@@ -3,6 +3,7 @@ import { api, auth, guest } from "./api.js";
 import { createChat } from "./chat.js";
 import { renderPrice, renderStep, STEPS } from "./panel.js";
 import { announce, authModal, esc, LOGO, modal, money, mountA11y, specRows, specTable, toast } from "./ui.js";
+import { downloadDesignPdf } from "./pdf.js";
 import { Viewer } from "./viewer3d.js";
 
 const params = new URLSearchParams(location.search);
@@ -214,6 +215,7 @@ async function share() {
       <p class="small" data-expiry></p>
       <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" type="button" data-copy>העתקת הקישור</button>
         <a class="btn" data-wa target="_blank" rel="noopener noreferrer">שליחה בוואטסאפ</a>
+        <button class="btn" type="button" data-pdf>הורדת PDF</button>
         <button class="btn" type="button" data-revoke>ביטול הקישור</button>
         <button class="btn" type="button" data-cancel>סגירה</button></div>
     </div>
@@ -228,12 +230,24 @@ async function share() {
         const url = new URL(`share.html#${link.token}`, location.href).href;
         q("#share-url").value = url;
         q("[data-expiry]").textContent = `הקישור בתוקף עד ${shareDate(link.expires_at)}. קישור חדש מבטל את הקודם.`;
+        q("[data-pdf]").dataset.expires = link.expires_at;
         q("[data-wa]").href = `https://wa.me/?text=${encodeURIComponent(`רציתי שתראו את הארון שעיצבתי בהנגריה: ${url}`)}`;
         show("link");
         q("#share-url").focus();
         q("#share-url").select();
         announce("הקישור מוכן");
       } catch (err) { fail(err); }
+    };
+    q("[data-pdf]").onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "מכינים…";
+      try {
+        await downloadDesignPdf({ data: S.view.data, quote: S.view.quote, materials: S.materials, sharedBy: auth.user?.name?.split(" ")[0],
+          url: q("#share-url").value, expiresAt: q("[data-pdf]").dataset.expires, image: viewer.snapshot() });
+        announce("קובץ ה-PDF ירד. אפשר לשלוח אותו יחד עם הקישור.");
+      } catch (err) { fail(err); }
+      finally { btn.disabled = false; btn.textContent = "הורדת PDF"; }
     };
     q("[data-copy]").onclick = async () => {
       try { await navigator.clipboard.writeText(q("#share-url").value); announce("הקישור הועתק"); toast("הקישור הועתק"); }

@@ -124,6 +124,16 @@ export class Viewer {
 
   setMode(mode) { this.mode = mode; this._applyMode(); }
 
+  /** PNG of the current view for a printed page: always on the light stage colour, whatever the screen theme. */
+  snapshot() {
+    const bg = this.scene.background;
+    this.scene.background = new THREE.Color(0xf1ece4);
+    this.renderer.render(this.scene, this.camera);  // read back in the same task, before the buffer is cleared
+    const url = this.renderer.domElement.toDataURL("image/png");
+    this.scene.background = bg;
+    return url;
+  }
+
   fit() {
     const box = new THREE.Box3().setFromObject(this.root);
     const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());

@@ -2,6 +2,7 @@
 // server logs or a Referer header; it is sent to the backend only in the API path. Nothing here can edit.
 import { api } from "./api.js";
 import { announce, esc, footer, header, money, specRows, specTable } from "./ui.js";
+import { downloadDesignPdf } from "./pdf.js";
 import { Viewer } from "./viewer3d.js";
 
 header();
@@ -10,7 +11,7 @@ footer();
 const $ = (sel) => document.querySelector(sel);
 const token = location.hash.slice(1);
 const date = (iso) => new Date(iso).toLocaleDateString("he-IL", { day: "numeric", month: "long", year: "numeric" });
-let viewer, mode = "wood", doorsOpen = true, shared, options;
+let viewer, mode = "wood", doorsOpen = true, shared, options, materials;
 
 function price(quote) {
   if (!quote.available) return `<p class="alert">המחיר לא זמין כרגע לעיצוב הזה.</p>`;
@@ -40,7 +41,7 @@ async function start() {
   }
   const who = shared.shared_by ? `${esc(shared.shared_by)} רוצה להראות לך עיצוב ארון` : "שיתפו איתך עיצוב ארון";
   $("#share-head").innerHTML = `<h1>${who}</h1><p class="muted">לצפייה בלבד. זו הגרסה העדכנית של העיצוב.</p>`;
-  const materials = Object.fromEntries(options.materials.map((m) => [m.code, m.name]));
+  materials = Object.fromEntries(options.materials.map((m) => [m.code, m.name]));
   $("#spec").innerHTML = specTable(specRows(shared.data, materials));
   $("#price").innerHTML = price(shared.quote);
   $("#expiry").textContent = `הקישור בתוקף עד ${date(shared.expires_at)}.`;
@@ -58,6 +59,18 @@ document.addEventListener("click", (e) => {
 });
 $("#doors-btn").addEventListener("click", () => { doorsOpen = !doorsOpen; viewer?.setDoors(doorsOpen); draw(); });
 $("#fit-btn").addEventListener("click", () => viewer?.fit());
+$("#pdf-btn").addEventListener("click", async (e) => {
+  if (!viewer) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = "מכינים את הקובץ…";
+  try {
+    await downloadDesignPdf({ data: shared.data, quote: shared.quote, materials, sharedBy: shared.shared_by,
+      url: location.href, expiresAt: shared.expires_at, image: viewer.snapshot() });
+    announce("קובץ ה-PDF ירד");
+  } catch (err) { announce(err.message || "לא הצלחנו להכין את הקובץ"); }
+  finally { btn.disabled = false; btn.textContent = "הורדה כקובץ PDF"; }
+});
 const KEYS = { ArrowLeft: { yaw: -0.15 }, ArrowRight: { yaw: 0.15 }, ArrowUp: { pitch: -0.1 }, ArrowDown: { pitch: 0.1 },
                "+": { zoom: 0.85 }, "=": { zoom: 0.85 }, "-": { zoom: 1.18 }, _: { zoom: 1.18 } };
 $(".share-stage").addEventListener("keydown", (e) => {
