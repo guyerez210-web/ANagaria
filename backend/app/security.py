@@ -1,8 +1,10 @@
 """Supabase Auth token verification, the current-user dependencies and a small rate limiter."""
 import logging
+import ssl
 import time
 from collections import defaultdict, deque
 
+import certifi
 import jwt
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
@@ -24,7 +26,10 @@ def jwks_client() -> jwt.PyJWKClient:
     if _jwks is None:
         if not settings.SUPABASE_JWKS_URL:
             raise RuntimeError("SUPABASE_URL is not set")
-        _jwks = jwt.PyJWKClient(settings.SUPABASE_JWKS_URL, cache_keys=True, lifespan=600, timeout=5)
+        # certifi's CA bundle: some Python installs (python.org builds on macOS) ship without system CAs,
+        # which would make every key fetch, and so every sign-in, fail.
+        tls = ssl.create_default_context(cafile=certifi.where())
+        _jwks = jwt.PyJWKClient(settings.SUPABASE_JWKS_URL, cache_keys=True, lifespan=600, timeout=5, ssl_context=tls)
     return _jwks
 
 

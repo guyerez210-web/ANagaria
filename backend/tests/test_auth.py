@@ -121,3 +121,11 @@ def test_public_auth_config_has_no_secrets(client):
 def test_old_password_endpoints_are_gone(client):
     assert client.post(f"{API}/auth/login", json={"email": "a@b.co", "password": "x"}).status_code in (404, 405)
     assert client.post(f"{API}/auth/register", json={}).status_code in (404, 405)
+
+
+def test_jwks_client_uses_its_own_ca_bundle(monkeypatch):
+    # python.org builds on macOS have no system CAs; without certifi every key fetch (so every sign-in) fails
+    from app import security
+    monkeypatch.setattr(security, "_jwks", None)
+    client = security.jwks_client()
+    assert client.ssl_context is not None and client.ssl_context.verify_mode.name == "CERT_REQUIRED"
