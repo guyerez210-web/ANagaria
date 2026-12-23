@@ -10,7 +10,7 @@ const $ = (sel) => document.querySelector(sel);
 const orderMode = auth.user?.role === "admin" && params.get("order") ? Number(params.get("order")) : null;
 
 let S = { view: null, options: null, step: Number(params.get("step")) || 1, visited: new Set([1]), selected: null,
-          mode: "wood", doorsOpen: true, order: null, materials: {} };
+          mode: "wood", doorsOpen: true, light: false, order: null, materials: {} };
 const set = (patch) => { S = { ...S, ...patch }; render(); };
 
 let viewer, chat, queue = Promise.resolve();
@@ -123,6 +123,8 @@ function render() {
       ${iss.fix && !locked ? `<button class="btn primary sm" data-fix="${i}">${esc(iss.fix.label)}</button>` : ""}</div>`).join("");
   document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === S.mode)));
   $("#doors-btn").textContent = S.doorsOpen ? "סגירת דלתות" : "פתיחת דלתות";
+  $("#light-btn").setAttribute("aria-pressed", String(S.light));
+  $(".stage").classList.toggle("night", S.light && S.mode === "wood");  // keeps the hint readable on the dimmed room
   viewer.update(view.data, S.options.constraints, { selected: S.selected, mode: S.mode, doorsOpen: S.doorsOpen,
     badCells: view.issues.filter((i) => i.cell != null).map((i) => [i.wall, i.cell]) });
   describe(view);
@@ -235,6 +237,14 @@ document.addEventListener("change", (e) => {
 
 $("#doors-btn").addEventListener("click", () => { S = { ...S, doorsOpen: !S.doorsOpen }; viewer.setDoors(S.doorsOpen); render(); });
 $("#fit-btn").addEventListener("click", () => viewer.fit());
+// Night lighting is a view setting like the doors: it is not part of the design and is not saved.
+$("#light-btn").addEventListener("click", () => {
+  S = { ...S, light: !S.light };
+  viewer.setLighting(S.light);
+  $("#light-btn").setAttribute("aria-pressed", String(S.light));
+  $(".stage").classList.toggle("night", S.light && S.mode === "wood");  // keeps the hint readable on the dimmed room
+  announce(S.light ? "תאורת לילה דלוקה: פסי לד מתחת למדפים, והחדר מעומעם" : "תאורת לילה כבויה");
+});
 
 // Keyboard alternative to dragging the 3D view (WCAG 2.5.7). Only when the stage itself has focus.
 const KEYS = { ArrowLeft: { yaw: -0.15 }, ArrowRight: { yaw: 0.15 }, ArrowUp: { pitch: -0.1 }, ArrowDown: { pitch: 0.1 },

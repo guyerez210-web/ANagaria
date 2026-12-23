@@ -33,6 +33,26 @@ function woodTexture(color, edge) {
   return tex;
 }
 
+// Warm wash that an LED strip throws on the back panel below it: bright at the top, fading out downwards.
+function glowTexture() {
+  const c = document.createElement("canvas");
+  c.width = 4;
+  c.height = 128;
+  const g = c.getContext("2d");
+  const grad = g.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, "rgba(255,196,120,1)");
+  grad.addColorStop(0.35, "rgba(255,170,90,0.45)");
+  grad.addColorStop(1, "rgba(255,150,70,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 4, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Night lighting: the room dims to this share of its light, and the inside glows in this warm tone.
+const NIGHT_ROOM = 0.22, LED_OFF = new THREE.Color(0x9a958e), LED_ON = new THREE.Color(0xffd9a0), NIGHT_BG = new THREE.Color(0x15110d);
+
 export class Viewer {
   constructor(container, { onCellClick }) {
     this.container = container;
@@ -41,6 +61,8 @@ export class Viewer {
     this.mode = "wood";
     this.doorT = 1;
     this.doorTarget = 1;
+    this.lightT = 0;       // night lighting, 0 = off, 1 = on (animated)
+    this.lightTarget = 0;
     this.structureKey = null;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -57,10 +79,17 @@ export class Viewer {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.maxPolarAngle = Math.PI * 0.55;
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    sun.position.set(2, 4, 5);
-    this.scene.add(sun);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1.6);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    this.sun.position.set(2, 4, 5);
+    this.scene.add(this.sun);
+    // One warm lamp inside the wardrobe, always in the scene (intensity 0 when off), so turning the lighting
+    // on never changes the number of lights and never recompiles shaders. The strips themselves are unlit
+    // meshes plus additive glow planes: cheap enough that the frame rate does not drop.
+    this.lamp = new THREE.PointLight(0xffb86b, 0, 3, 2);
+    this.scene.add(this.lamp);
+    this.stageColor = new THREE.Color(css("--stage"));
     this.grid = new THREE.GridHelper(12, 60, css("--ln"), css("--ln"));
     this.scene.add(this.grid);
     this.root = new THREE.Group();
@@ -78,6 +107,9 @@ export class Viewer {
     this.selMat = new THREE.LineBasicMaterial({ color: css("--gr") });
     this.selFill = new THREE.MeshBasicMaterial({ color: css("--gr"), transparent: true, opacity: 0.22, depthWrite: false });
     this.badLine = new THREE.LineBasicMaterial({ color: css("--bad") });
+    this.ledMat = new THREE.MeshBasicMaterial({ color: LED_OFF.clone() });
+    this.glowMat = new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, opacity: 0, depthWrite: false,
+                                                 blending: THREE.AdditiveBlending });
 
     this._bindPointer();
     new ResizeObserver(() => this._resize()).observe(container);
@@ -103,6 +135,8 @@ export class Viewer {
     const mat = this.materials[data.material] || Object.values(this.materials)[0];
     data.walls.forEach((wall, wi) => this.root.add(this._wall(data, wall, wi, c, mat, selected, badCells)));
     this._dims(data);
+    const box = new THREE.Box3().setFromObject(this.root), center = box.getCenter(new THREE.Vector3());
+    this.lamp.position.set(center.x, box.max.y * 0.62, box.max.z + 0.25);
     this._applyMode();
     const key = `${data.category}:${data.walls.length}`;
     if (key !== this.structureKey) { this.structureKey = key; this.fit(); }
@@ -110,6 +144,13 @@ export class Viewer {
   }
 
   setDoors(open) { this.doorTarget = open ? 1 : 0; if (REDUCED()) this.doorT = this.doorTarget; }
+
+  /** Night lighting: warm LED strips under the shelves, the room dims, and the inside lights up as the doors open. */
+  setLighting(on) {
+    this.lightTarget = on ? 1 : 0;
+    if (REDUCED()) this.lightT = this.lightTarget;
+    this._applyLight();
+  }
 
   /** Keyboard alternative to dragging: rotate by angles (radians) around the target, and zoom by a factor. */
   nudge({ yaw = 0, pitch = 0, zoom = 1 } = {}) {
@@ -174,10 +215,16 @@ export class Viewer {
         y += dh;
       }
       const shelfTop = hasRail(cell) ? top - M(c.hang_height) : top;
+      const floor = y, undersides = [top];  // surfaces that carry an LED strip: the top panel and every shelf
       for (let s = 1; s <= cell.shelves; s++) {
         const sy = y + ((shelfTop - y) * s) / (cell.shelves + 1);
         this._box(iw, p, D - 0.04, mat.body, cx, sy, D / 2, g);
+        undersides.push(sy - p / 2);
       }
+      undersides.sort((a, b) => b - a).forEach((ly, i) => {
+        const below = i + 1 < undersides.length ? undersides[i + 1] + p : floor;  // top of the shelf below
+        this._led(g, cx, iw, ly, Math.max(0.05, ly - below), D);
+      });
       if (hasRail(cell)) {
         const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, iw, 16), this.metal);
         rail.rotation.z = Math.PI / 2;
@@ -239,6 +286,30 @@ export class Viewer {
     }
   }
 
+  _led(g, cx, iw, ly, drop, D) {
+    const strip = this._box(iw * 0.9, 0.006, 0.012, this.ledMat, cx, ly - 0.003, D - 0.045, g, false);
+    strip.userData.led = true;
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(iw * 0.96, drop), this.glowMat);
+    glow.position.set(cx, ly - drop / 2, 0.008);
+    glow.userData.led = true;
+    g.add(glow);
+  }
+
+  _applyLight() {
+    const lines = this.mode === "lines";
+    const room = lines ? 0 : ease(this.lightT);
+    const open = this.doors?.length ? ease(this.doorT) : 1;  // light inside comes up as the doors open
+    const inside = room * open;
+    this.hemi.intensity = 1.6 * (1 - (1 - NIGHT_ROOM) * room);
+    this.sun.intensity = 1.6 * (1 - (1 - NIGHT_ROOM) * room);
+    this.lamp.intensity = 2.2 * inside;
+    this.ledMat.color.copy(LED_OFF).lerp(LED_ON, inside);
+    this.glowMat.opacity = 0.9 * inside;
+    if (!lines) this.scene.background = this.stageColor.clone().lerp(NIGHT_BG, room * 0.9);
+    const show = !lines && this.lightT > 0;
+    this.root.traverse((o) => { if (o.userData.led) o.visible = show; });
+  }
+
   _label(text, pos) {
     const el = document.createElement("div");
     el.textContent = text;
@@ -272,6 +343,7 @@ export class Viewer {
 
   _applyMode() {
     const lines = this.mode === "lines";
+    this.stageColor = new THREE.Color(css("--stage"));
     this.scene.background = new THREE.Color(css(lines ? "--bg" : "--stage"));
     this.grid.visible = lines;
     this.root.traverse((o) => {
@@ -289,6 +361,7 @@ export class Viewer {
     // Shared materials: restore visibility for the wood view.
     if (!lines) Object.values(this.materials).forEach((m) => { m.body.visible = m.dark.visible = true; });
     [this.metal, this.black, this.brass, this.mirror].forEach((m) => { m.visible = !lines; });
+    this._applyLight();
   }
 
   _dispose() {
@@ -318,6 +391,7 @@ export class Viewer {
   _animateDoors(instant) {
     if (instant || REDUCED()) this.doorT = this.doorTarget;
     (this.doors || []).forEach((f) => f(ease(this.doorT)));
+    if (this.lightT > 0) this._applyLight();
   }
 
   _resize() {
@@ -338,6 +412,12 @@ export class Viewer {
         const step = dt / 0.7;
         this.doorT = this.doorTarget > this.doorT ? Math.min(1, this.doorT + step) : Math.max(0, this.doorT - step);
         this._animateDoors(false);
+        if (this.lightT > 0) this._applyLight();
+      }
+      if (this.lightT !== this.lightTarget) {
+        const step = dt / 0.6;
+        this.lightT = this.lightTarget > this.lightT ? Math.min(1, this.lightT + step) : Math.max(0, this.lightT - step);
+        this._applyLight();
       }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
