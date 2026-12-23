@@ -36,6 +36,18 @@ Tests: `cd backend && .venv/Scripts/python -m pytest -q` (domain rules, pricing,
   the same mutation path. Tool results, not the model, decide whether something changed. Rate limited per IP.
 - **Voice** uses the browser's speech recognition/synthesis (he-IL) and the same agent endpoint.
 
+## Database migrations (Supabase CLI)
+
+The schema lives in `supabase/migrations/`. The first migration is generated from the SQLAlchemy models in `backend/app/db.py`, so the two must stay identical.
+
+```bash
+supabase migration new <name>        # a new, empty migration file to fill in
+cd backend && .venv/bin/python -m app.schema_check   # compare the DATABASE_URL database with the models (read only)
+```
+
+`app.schema_check` exits with 1 and lists the differences when the database and the models disagree.
+The server still runs `create_all` at startup (it only creates missing tables), until Alembic or migrations replace it.
+
 ## Railway (D21)
 
 One project, two environments (`development` ← `dev` branch, `production` ← `main`), each with two services:
