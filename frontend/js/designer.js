@@ -10,7 +10,7 @@ const $ = (sel) => document.querySelector(sel);
 const orderMode = auth.user?.role === "admin" && params.get("order") ? Number(params.get("order")) : null;
 
 let S = { view: null, options: null, step: Number(params.get("step")) || 1, visited: new Set([1]), selected: null,
-          mode: "wood", doorsOpen: true, order: null, materials: {} };
+          mode: "wood", doorsOpen: true, clothes: false, order: null, materials: {} };
 const set = (patch) => { S = { ...S, ...patch }; render(); };
 
 let viewer, chat, queue = Promise.resolve();
@@ -123,6 +123,7 @@ function render() {
       ${iss.fix && !locked ? `<button class="btn primary sm" data-fix="${i}">${esc(iss.fix.label)}</button>` : ""}</div>`).join("");
   document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === S.mode)));
   $("#doors-btn").textContent = S.doorsOpen ? "סגירת דלתות" : "פתיחת דלתות";
+  $("#clothes-btn").setAttribute("aria-pressed", String(S.clothes));
   viewer.update(view.data, S.options.constraints, { selected: S.selected, mode: S.mode, doorsOpen: S.doorsOpen,
     badCells: view.issues.filter((i) => i.cell != null).map((i) => [i.wall, i.cell]) });
   describe(view);
@@ -235,6 +236,13 @@ document.addEventListener("change", (e) => {
 
 $("#doors-btn").addEventListener("click", () => { S = { ...S, doorsOpen: !S.doorsOpen }; viewer.setDoors(S.doorsOpen); render(); });
 $("#fit-btn").addEventListener("click", () => viewer.fit());
+// Sample clothes only show scale: a view setting like the doors, not part of the design and not saved.
+$("#clothes-btn").addEventListener("click", () => {
+  S = { ...S, clothes: !S.clothes };
+  viewer.setClothes(S.clothes);
+  $("#clothes-btn").setAttribute("aria-pressed", String(S.clothes));
+  announce(S.clothes ? "מוצגים בגדים לדוגמה: חולצות על הקולבים ומגבות מקופלות על המדפים, להמחשת קנה המידה" : "הבגדים לדוגמה הוסתרו");
+});
 
 // Keyboard alternative to dragging the 3D view (WCAG 2.5.7). Only when the stage itself has focus.
 const KEYS = { ArrowLeft: { yaw: -0.15 }, ArrowRight: { yaw: 0.15 }, ArrowUp: { pitch: -0.1 }, ArrowDown: { pitch: 0.1 },

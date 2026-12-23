@@ -33,6 +33,22 @@ function woodTexture(color, edge) {
   return tex;
 }
 
+// Sample clothes, only to show scale: low-poly shirts on hangers along the rails and folded towels on shelves.
+// Real sizes: a shirt is about 45 cm across the shoulders and 75 cm long; a folded towel about 30 × 25 × 6 cm.
+const FABRICS = [0x6f8fa8, 0xe8e2d6, 0x2f4858, 0xb5654a, 0x8fa37d, 0xd9c7a3, 0x5b5f73];
+const TOWELS = [0xf2efe8, 0x9fb8c4, 0xd8c3a5, 0xc9d6c2];
+const SHIRT_GAP = 0.075, TOWEL = { w: 0.3, d: 0.25, h: 0.06 };
+
+function shirtShape(len) {
+  const s = new THREE.Shape();
+  // u runs across the shoulders (it becomes the wardrobe's depth), v downwards from the hanger hook.
+  const pts = [[-0.06, -0.04], [0.06, -0.04], [0.2, -0.09], [0.24, -0.3], [0.18, -0.32], [0.16, -0.22], [0.16, -len],
+               [-0.16, -len], [-0.16, -0.22], [-0.18, -0.32], [-0.24, -0.3], [-0.2, -0.09]];
+  s.moveTo(...pts[0]);
+  pts.slice(1).forEach((p) => s.lineTo(...p));
+  return s;
+}
+
 export class Viewer {
   constructor(container, { onCellClick }) {
     this.container = container;
@@ -41,6 +57,7 @@ export class Viewer {
     this.mode = "wood";
     this.doorT = 1;
     this.doorTarget = 1;
+    this.clothes = false;  // sample clothes shown (view setting, not part of the design)
     this.structureKey = null;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -78,6 +95,10 @@ export class Viewer {
     this.selMat = new THREE.LineBasicMaterial({ color: css("--gr") });
     this.selFill = new THREE.MeshBasicMaterial({ color: css("--gr"), transparent: true, opacity: 0.22, depthWrite: false });
     this.badLine = new THREE.LineBasicMaterial({ color: css("--bad") });
+    this.fabric = FABRICS.map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.95, flatShading: true }));
+    this.towel = TOWELS.map((color) => new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }));
+    this.hangerMat = new THREE.MeshStandardMaterial({ color: 0x9b7650, roughness: 0.6 });
+    this.shirtGeo = new Map();  // by length, shared between rebuilds
 
     this._bindPointer();
     new ResizeObserver(() => this._resize()).observe(container);
@@ -123,6 +144,12 @@ export class Viewer {
   }
 
   setMode(mode) { this.mode = mode; this._applyMode(); }
+
+  /** Sample clothes for scale: shirts on hangers along each rail, folded towels on the shelves. */
+  setClothes(on) {
+    this.clothes = on;
+    this._showProps();
+  }
 
   fit() {
     const box = new THREE.Box3().setFromObject(this.root);
@@ -184,7 +211,14 @@ export class Viewer {
         rail.position.set(cx, top - 0.08, D / 2);
         rail.userData.solid = true;
         g.add(rail);
+        this._shirts(g, cx, iw, top - 0.08, shelfTop + p / 2, D, wi * 7 + ci);
       }
+      // Towels on every shelf, and on the floor of a cell (or its drawers) when nothing hangs above it.
+      const shelfYs = [];
+      for (let s = 1; s <= cell.shelves; s++) shelfYs.push(y + ((shelfTop - y) * s) / (cell.shelves + 1));
+      const surfaces = shelfYs.map((sy, i) => [sy + p / 2, (shelfYs[i + 1] ?? shelfTop) - p / 2]);
+      if (!hasRail(cell)) surfaces.unshift([y, (shelfYs[0] ?? top) - p / 2]);
+      surfaces.forEach(([base, ceil], si) => this._towels(g, cx, iw, base, ceil - base, D, wi * 5 + ci * 3 + si));
       const bad = badCells.some((b) => b[0] === wi && b[1] === ci);
       const isSel = selected && selected.wall === wi && selected.cell === ci;
       const hit = this._box(iw, H - 2 * p, D, bad ? this.badMat : isSel ? this.selFill : this.hitMat, cx, H / 2, D / 2, g, false);
@@ -239,6 +273,56 @@ export class Viewer {
     }
   }
 
+  _prop(mesh, parent) {
+    mesh.userData.prop = true;
+    mesh.visible = this.clothes && this.mode !== "lines";
+    parent.add(mesh);
+    return mesh;
+  }
+
+  _shirts(g, cx, iw, railY, floorY, D, seed) {
+    const len = Math.min(0.75, railY - floorY - 0.06);
+    if (len < 0.35 || D < 0.4) return;  // too little room to hang a shirt
+    const key = len.toFixed(2);
+    if (!this.shirtGeo.has(key)) this.shirtGeo.set(key, new THREE.ExtrudeGeometry(shirtShape(len), { depth: 0.012, bevelEnabled: false }));
+    const geo = this.shirtGeo.get(key);
+    const scale = Math.min(1, (D - 0.06) / 0.48);  // a shallow wardrobe gets narrower shirts
+    const n = Math.max(0, Math.floor((iw - 0.08) / SHIRT_GAP));
+    const start = cx - ((n - 1) * SHIRT_GAP) / 2;
+    for (let i = 0; i < n; i++) {
+      const x = start + i * SHIRT_GAP;
+      const shirt = this._prop(new THREE.Mesh(geo, this.fabric[(seed + i * 3) % this.fabric.length]), g);
+      shirt.rotation.y = Math.PI / 2;
+      shirt.scale.set(scale, 1, 1);
+      shirt.position.set(x - 0.006, railY - 0.02, D / 2);
+      const bar = this._prop(new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.012, 0.4 * scale), this.hangerMat), g);
+      bar.position.set(x, railY - 0.06, D / 2);
+      const hook = this._prop(new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.003, 4, 8, Math.PI * 1.3), this.metal), g);
+      hook.rotation.y = Math.PI / 2;
+      hook.position.set(x, railY - 0.002, D / 2);
+    }
+  }
+
+  _towels(g, cx, iw, base, room, D, seed) {
+    if (room < TOWEL.h + 0.02 || D < TOWEL.d + 0.04) return;
+    const stacks = Math.floor((iw - 0.04) / (TOWEL.w + 0.04));
+    const layers = Math.min(4, Math.floor((room - 0.03) / TOWEL.h));
+    if (!stacks || !layers) return;
+    const step = iw / stacks;
+    for (let s = 0; s < stacks; s++) {
+      const n = 1 + ((seed + s * 2) % layers);  // uneven stacks look less like a render test
+      for (let l = 0; l < n; l++) {
+        const t = this._prop(new THREE.Mesh(new THREE.BoxGeometry(TOWEL.w, TOWEL.h - 0.004, TOWEL.d), this.towel[(seed + s + l) % this.towel.length]), g);
+        t.position.set(cx - iw / 2 + step * (s + 0.5) + ((l % 2) - 0.5) * 0.008, base + TOWEL.h * (l + 0.5), D / 2 + 0.03);
+      }
+    }
+  }
+
+  _showProps() {
+    const show = this.clothes && this.mode !== "lines";
+    this.root.traverse((o) => { if (o.userData.prop) o.visible = show; });
+  }
+
   _label(text, pos) {
     const el = document.createElement("div");
     el.textContent = text;
@@ -289,6 +373,7 @@ export class Viewer {
     // Shared materials: restore visibility for the wood view.
     if (!lines) Object.values(this.materials).forEach((m) => { m.body.visible = m.dark.visible = true; });
     [this.metal, this.black, this.brass, this.mirror].forEach((m) => { m.visible = !lines; });
+    this._showProps();
   }
 
   _dispose() {
