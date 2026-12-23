@@ -113,7 +113,8 @@ function render() {
   }).join("");
   $("#save-state").textContent = orderMode ? `מצב נגר · הזמנה ${orderMode}` : view.locked ? "נשלח לבדיקה" : view.saved ? "נשמר באזור האישי" : "טיוטה, לא שמורה";
   $("#head-actions").innerHTML = orderMode ? `<a class="btn sm" href="admin.html?order=${orderMode}">חזרה להזמנה</a>`
-    : view.locked ? `<a class="btn sm" href="account.html">לאזור האישי</a>` : `<button class="btn sm" data-act="save">שמירה</button>`;
+    : `<button class="btn sm" data-act="share">שיתוף</button>`
+      + (view.locked ? `<a class="btn sm" href="account.html">לאזור האישי</a>` : `<button class="btn sm" data-act="save">שמירה</button>`);
 
   const quote = view.quote;
   $("#panel").innerHTML = renderStep(step, { data: view.data, c: S.options.constraints, options: S.options, selected: S.selected,
@@ -191,6 +192,60 @@ async function saveToCatalog() {
   } catch (err) { toast(err.message); }
 }
 
+// ---------- view-only share link (TASKS.md #10) ----------
+
+const shareDate = (iso) => new Date(iso).toLocaleDateString("he-IL", { day: "numeric", month: "long", year: "numeric" });
+
+async function share() {
+  await queue;
+  const path = `/configurations/${S.view.id}/share`, opts = { configId: S.view.id };
+  let status;
+  try { status = await api(path, opts); } catch (err) { return toast(err.message); }
+  await modal(`<h2>שיתוף לצפייה בלבד</h2>
+    <p>מי שמקבל את הקישור רואה את העיצוב העדכני, את המפרט ואת המחיר. אי אפשר לשנות דרכו כלום.</p>
+    <div data-pane="idle">
+      <p class="small" data-active ${status.active ? "" : "hidden"}>יש כבר קישור פעיל עד ${status.active ? esc(shareDate(status.expires_at)) : ""}. קישור חדש יבטל אותו.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" type="button" data-create>יצירת קישור</button>
+        <button class="btn" type="button" data-revoke ${status.active ? "" : "hidden"}>ביטול הקישור הפעיל</button>
+        <button class="btn" type="button" data-cancel>סגירה</button></div>
+    </div>
+    <div data-pane="link" hidden>
+      <div class="field"><label for="share-url">הקישור לשיתוף</label><input id="share-url" readonly dir="ltr"></div>
+      <p class="small" data-expiry></p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" type="button" data-copy>העתקת הקישור</button>
+        <a class="btn" data-wa target="_blank" rel="noopener noreferrer">שליחה בוואטסאפ</a>
+        <button class="btn" type="button" data-revoke>ביטול הקישור</button>
+        <button class="btn" type="button" data-cancel>סגירה</button></div>
+    </div>
+    <p class="alert" role="alert" hidden></p>`, (el, close) => {
+    const q = (sel) => el.querySelector(sel), panes = el.querySelectorAll("[data-pane]");
+    const show = (name) => panes.forEach((p) => { p.hidden = p.dataset.pane !== name; });
+    const fail = (err) => { const a = q(".alert"); a.textContent = err.message; a.hidden = false; };
+    el.querySelectorAll("[data-cancel]").forEach((b) => { b.onclick = () => close(null); });
+    q("[data-create]").onclick = async () => {
+      try {
+        const link = await api(path, { ...opts, method: "POST" });
+        const url = new URL(`share.html#${link.token}`, location.href).href;
+        q("#share-url").value = url;
+        q("[data-expiry]").textContent = `הקישור בתוקף עד ${shareDate(link.expires_at)}. קישור חדש מבטל את הקודם.`;
+        q("[data-wa]").href = `https://wa.me/?text=${encodeURIComponent(`רציתי שתראו את הארון שעיצבתי בהנגריה: ${url}`)}`;
+        show("link");
+        q("#share-url").focus();
+        q("#share-url").select();
+        announce("הקישור מוכן");
+      } catch (err) { fail(err); }
+    };
+    q("[data-copy]").onclick = async () => {
+      try { await navigator.clipboard.writeText(q("#share-url").value); announce("הקישור הועתק"); toast("הקישור הועתק"); }
+      catch { q("#share-url").select(); toast("לא הצלחנו להעתיק. סמנו את הקישור והעתיקו ידנית."); }
+    };
+    el.querySelectorAll("[data-revoke]").forEach((b) => { b.onclick = async () => {
+      try { await api(path, { ...opts, method: "DELETE" }); toast("הקישור בוטל. מי שיפתח אותו יראה שהוא לא פעיל."); close(null); }
+      catch (err) { fail(err); }
+    }; });
+  });
+}
+
 function onDimension(input) {
   const field = input.closest(".field");
   const [lo, hi] = [Number(input.min), Number(input.max)];
@@ -222,6 +277,7 @@ document.addEventListener("click", (e) => {
     case "prev": return goStep(Math.max(1, S.step - 1));
     case "next": return goStep(Math.min(4, S.step + 1));
     case "save": return save();
+    case "share": return share();
     case "submit": return submit();
     case "revise": return revise();
     case "catalog-save": return saveToCatalog();

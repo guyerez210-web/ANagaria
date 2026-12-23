@@ -96,6 +96,18 @@ class ConfigurationVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class ShareLink(Base):
+    """A view-only link to a configuration. Only the SHA-256 of the token is stored, never the token itself."""
+    __tablename__ = "share_links"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    config_id: Mapped[str] = mapped_column(ForeignKey("configurations.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # None: a guest shared it
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Quote(Base):
     __tablename__ = "quotes"
     id: Mapped[int] = mapped_column(primary_key=True)

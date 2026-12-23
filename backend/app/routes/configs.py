@@ -1,14 +1,14 @@
 """Configuration drafts: create, read, version-checked change, save/claim, and order submission."""
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import services, workflow
+from .. import services, sharing, workflow
 from ..db import Configuration, User, get_db
-from ..security import optional_user, require_user
+from ..security import error, optional_user, require_user
 
 router = APIRouter()
 
@@ -86,3 +86,39 @@ def submit(config_id: str, user: User = Depends(require_user), x_guest_token: st
         db.flush()
     order = workflow.submit(db, user, conf)
     return workflow.order_view(db, order)
+
+
+def _shareable(db: Session, config_id: str, user: User | None, guest_token: str | None):
+    conf = services.load_config(db, config_id, user, guest_token)
+    if not sharing.can_share(conf, user, guest_token):
+        raise error(403, "forbidden", "רק מי שיצר את העיצוב יכול לשתף אותו")
+    return conf
+
+
+@router.get("/configurations/{config_id}/share")
+def share_status(config_id: str, user: User | None = Depends(optional_user),
+                 x_guest_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    return sharing.status(db, _shareable(db, config_id, user, x_guest_token))
+
+
+@router.post("/configurations/{config_id}/share")
+def share_create(config_id: str, user: User | None = Depends(optional_user),
+                 x_guest_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    """A new view-only link; the previous one of this design stops working."""
+    return sharing.create(db, _shareable(db, config_id, user, x_guest_token), user)
+
+
+@router.delete("/configurations/{config_id}/share")
+def share_revoke(config_id: str, user: User | None = Depends(optional_user),
+                 x_guest_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    conf = _shareable(db, config_id, user, x_guest_token)
+    sharing.revoke(db, conf)
+    return sharing.status(db, conf)
+
+
+@router.get("/shared/{token}")
+def shared(token: str, response: Response, db: Session = Depends(get_db)):
+    """The shared design for anyone holding the link. No id, owner or guest token in the answer."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return sharing.shared_view(db, token[:100])

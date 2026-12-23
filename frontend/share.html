@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>עיצוב ששותף איתך · הנגריה</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/designer.css">
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+  </script>
+  <script src="js/prefs.js"></script>
+  <script src="js/env.js"></script>
+</head>
+<body>
+<main class="wrap share-page" id="main">
+  <div id="share-head"><h1>עיצוב ארון</h1><p class="muted" role="status">טוען את העיצוב…</p></div>
+  <div class="share-grid" id="share-body" hidden>
+    <section class="stage share-stage" aria-label="תצוגת תלת-ממד של הארון" tabindex="0" aria-describedby="share-keys">
+      <div class="tools">
+        <div class="seg ink" role="group" aria-label="סגנון תצוגה">
+          <button type="button" data-mode="wood" aria-pressed="true">עץ</button>
+          <button type="button" data-mode="lines" aria-pressed="false">קווים ומידות</button>
+        </div>
+        <button class="btn sm" type="button" id="doors-btn" style="background:var(--bg)">סגירת דלתות</button>
+        <button class="btn sm" type="button" id="fit-btn" style="background:var(--bg)">מרכוז</button>
+      </div>
+      <p class="hint" id="share-keys">גררו או השתמשו בחצים לסיבוב · +/− לזום · 0 למרכוז · התצוגה להמחשה בלבד</p>
+    </section>
+    <aside class="share-side">
+      <h2>מפרט</h2>
+      <div id="spec"></div>
+      <h2>מחיר</h2>
+      <div id="price"></div>
+      <p class="small muted" id="expiry"></p>
+    </aside>
+  </div>
+  <section class="share-cta" aria-labelledby="cta-title">
+    <h2 id="cta-title">רוצים ארון משלכם?</h2>
+    <p>מתחילים מארון ריק או מדגם מהקטלוג, ורואים את המחיר כבר תוך כדי עיצוב.</p>
+    <a class="btn primary" id="cta" href="designer.html?category=wardrobe">עצבו ארון משלכם</a>
+  </section>
+</main>
+<script type="module" src="js/share.js"></script>
+</body>
+</html>

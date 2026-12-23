@@ -28,6 +28,9 @@ CORS_ORIGINS = [o.strip() for o in _env("CORS_ORIGINS", "http://localhost:5173,h
 PUBLIC_API_URL = _env("PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
 FRONTEND_URL = _env("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 
+# View-only share links to a design (TASKS.md #10): lifetime decided by the user on 2026-12-23.
+SHARE_LINK_DAYS = int(_env("SHARE_LINK_DAYS", "14"))
+
 # The Supabase user with this (confirmed) email gets the admin role on first sign-in.
 ADMIN_EMAIL = _env("ADMIN_EMAIL").strip().lower()
 

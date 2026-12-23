@@ -84,3 +84,14 @@ body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-ro
 .voice-set { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 6px 14px; font-size: 14px; border-bottom: 1px solid var(--ln); }
 .voice-set select { min-height: 36px; font: inherit; font-size: 14px; border: 1px solid var(--ctl); border-radius: var(--r-btn); background: var(--bg); color: var(--ink); }
 .voice-set .switch { min-height: 36px; }
+
+/* View-only shared design (share.html) */
+.share-page { padding-block: 32px 48px; }
+.share-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 24px; margin-top: 16px; }
+.share-stage { height: min(70vh, 620px); min-height: 360px; border-radius: var(--r-card); overflow: hidden; }
+.share-side h2 { font-size: 18px; margin: 0 0 8px; }
+.share-side h2:not(:first-child) { margin-top: 22px; }
+.share-cta { margin-top: 40px; padding: 28px; border-radius: var(--r-card); background: var(--grs); }
+.share-cta h2 { margin-top: 0; }
+@media (max-width: 860px) { .share-grid { grid-template-columns: 1fr; } .share-stage { height: 56vh; } }
+#head-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; }
