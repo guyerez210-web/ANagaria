@@ -1,5 +1,5 @@
 // Shared UI: escaping, formatting, header/footer, modal, auth modal, front-elevation drawing and spec rows.
-import { api, auth } from "./api.js";
+import { api, auth, supa } from "./api.js";
 
 export const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // Keeps "W × H × D" in reading order inside RTL text.
@@ -32,20 +32,28 @@ export function toast(message, ms = 3500) {
 }
 
 export function header(active) {
-  const user = auth.user;
-  const link = (href, key, text) => `<a href="${href}" ${active === key ? 'aria-current="page"' : ""}>${text}</a>`;
-  const el = document.createElement("header");
-  el.className = "site-head";
-  el.innerHTML = `<div class="wrap">
+  const render = () => {
+    const user = auth.user;
+    const link = (href, key, text) => `<a href="${href}" ${active === key ? 'aria-current="page"' : ""}>${text}</a>`;
+    const el = document.createElement("header");
+    el.className = "site-head";
+    el.innerHTML = `<div class="wrap">
     <a class="logo" href="index.html">${LOGO}<span>הנגריה</span></a>
     <nav aria-label="ראשי">${link("catalog.html", "catalog", "קטלוג")}${link("designer.html?category=wardrobe", "design", "עיצוב ארון")}
       ${link("index.html#how", "how", "איך זה עובד")}${link("account.html", "account", "האזור האישי")}
       ${user?.role === "admin" ? link("admin.html", "admin", "ניהול") : ""}</nav>
     ${user ? `<span class="small">${esc(user.name)}</span><button class="btn sm" data-logout>יציאה</button>`
            : `<button class="btn sm" data-login>כניסה</button>`}</div>`;
-  el.querySelector("[data-logout]")?.addEventListener("click", () => { auth.clear(); location.reload(); });
-  el.querySelector("[data-login]")?.addEventListener("click", async () => { if (await authModal("login")) location.reload(); });
+    el.querySelector("[data-logout]")?.addEventListener("click", async () => { await auth.signOut(); location.reload(); });
+    el.querySelector("[data-login]")?.addEventListener("click", async () => { if (await authModal("login")) location.reload(); });
+    return el;
+  };
+  let el = render();
   document.body.prepend(el);
+  const before = JSON.stringify(auth.user);
+  auth.sync().catch(() => null).then(() => {
+    if (JSON.stringify(auth.user) !== before) { const next = render(); el.replaceWith(next); el = next; }
+  });
 }
 
 export function footer() {
@@ -71,41 +79,92 @@ export function modal(html, build) {
   });
 }
 
-/** Registration or login. reason: "save" | "submit" | "login". Resolves with the user or null. */
+const AUTH_ERRORS = {
+  invalid_credentials: "האימייל או הסיסמה שגויים",
+  email_not_confirmed: "צריך לאשר את כתובת האימייל לפני הכניסה. חפשו את המייל מאיתנו (גם בתיקיית הספאם).",
+  weak_password: "הסיסמה חלשה מדי. בחרו סיסמה ארוכה יותר, עם אותיות ומספרים.",
+  user_already_exists: "כבר קיים חשבון עם האימייל הזה. נסו להתחבר.",
+  email_address_invalid: "כתובת האימייל לא תקינה",
+  over_request_rate_limit: "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.",
+  over_email_send_rate_limit: "נשלחו יותר מדי מיילים. נסו שוב בעוד כמה דקות.",
+  same_password: "הסיסמה החדשה זהה לישנה. בחרו סיסמה אחרת.",
+};
+export const authError = (err) => AUTH_ERRORS[err?.code] || err?.message || "משהו השתבש. נסו שוב.";
+
+/** Registration, login or a password reset request, through Supabase Auth.
+ *  reason: "save" | "submit" | "login". Resolves with the user, or null when closed or waiting for an email. */
 export function authModal(reason) {
   const title = { save: "הרשמה ושמירה", submit: "הרשמה ושליחה", login: "כניסה" }[reason];
+  const button = { register: reason === "login" ? "הרשמה" : title, login: "כניסה", forgot: "שליחת קישור לאיפוס" };
   return modal(`<h2 id="auth-title">${title}</h2>
-    <p class="small">${reason === "login" ? "התחברו כדי לראות עיצובים והזמנות." : "כדי לשמור או לשלוח צריך חשבון. העיצוב שלכם נשמר."}</p>
-    <div class="seg" style="margin-bottom:16px"><button type="button" data-mode="register" aria-pressed="${reason !== "login"}">הרשמה</button>
-      <button type="button" data-mode="login" aria-pressed="${reason === "login"}">יש לי חשבון</button></div>
+    <p class="small" data-intro>${reason === "login" ? "התחברו כדי לראות עיצובים והזמנות." : "כדי לשמור או לשלוח צריך חשבון. העיצוב שלכם נשמר."}</p>
+    <div class="seg" style="margin-bottom:16px" data-tabs><button type="button" data-mode="register">הרשמה</button>
+      <button type="button" data-mode="login">יש לי חשבון</button></div>
     <form novalidate>
-      <div class="field" data-reg><label for="a-name">שם</label><input id="a-name" name="name" autocomplete="name" required minlength="2"></div>
+      <div class="field" data-for="register"><label for="a-name">שם</label><input id="a-name" name="name" autocomplete="name" required minlength="2"></div>
       <div class="field"><label for="a-email">אימייל</label><input id="a-email" name="email" type="email" dir="ltr" autocomplete="email" required></div>
-      <div class="field" data-reg><label for="a-phone">טלפון</label><input id="a-phone" name="phone" type="tel" dir="ltr" autocomplete="tel" required></div>
-      <div class="field"><label for="a-pass">סיסמה</label><input id="a-pass" name="password" type="password" dir="ltr" autocomplete="current-password" required minlength="8">
-        <span class="help" data-reg>לפחות 8 תווים</span></div>
+      <div class="field" data-for="register"><label for="a-phone">טלפון</label><input id="a-phone" name="phone" type="tel" dir="ltr" autocomplete="tel" required></div>
+      <div class="field" data-for="register login"><label for="a-pass">סיסמה</label><input id="a-pass" name="password" type="password" dir="ltr" required minlength="8">
+        <span class="help" data-for="register">לפחות 8 תווים</span>
+        <button type="button" class="btn sm" data-for="login" data-go="forgot" style="margin-top:8px">שכחתי סיסמה</button></div>
+      <p class="small" data-for="forgot">נשלח קישור לאימייל שלכם, ובו תבחרו סיסמה חדשה.</p>
       <p class="alert" role="alert" hidden></p>
-      <div style="display:flex;gap:10px"><button class="btn primary" type="submit">${title}</button><button class="btn" type="button" data-cancel>ביטול</button></div>
-    </form>`, (el, close) => {
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" type="submit" data-submit></button>
+        <button class="btn" type="button" data-for="forgot" data-go="login">חזרה לכניסה</button>
+        <button class="btn" type="button" data-cancel>ביטול</button></div>
+    </form>
+    <div data-done hidden><p data-done-text></p><button class="btn primary" type="button" data-cancel>הבנתי</button></div>`, (el, close) => {
     let mode = reason === "login" ? "login" : "register";
+    const form = el.querySelector("form"), errBox = el.querySelector(".alert"), submit = el.querySelector("[data-submit]");
     const sync = () => {
       el.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
-      el.querySelectorAll("[data-reg]").forEach((n) => { n.hidden = mode === "login"; });
+      el.querySelectorAll("[data-for]").forEach((n) => { n.hidden = !n.dataset.for.split(" ").includes(mode); });
+      el.querySelector("#a-pass").autocomplete = mode === "register" ? "new-password" : "current-password";
+      el.querySelector("[data-tabs]").hidden = mode === "forgot";
+      submit.textContent = button[mode];
+      errBox.hidden = true;
+    };
+    const done = (text) => {
+      form.hidden = true; el.querySelector("[data-tabs]").hidden = true; el.querySelector("[data-intro]").hidden = true;
+      el.querySelector("[data-done-text]").textContent = text;
+      el.querySelector("[data-done]").hidden = false;
+      el.querySelector("[data-done] button").focus();
     };
     el.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.mode; sync(); }));
-    el.querySelector("[data-cancel]").addEventListener("click", () => close(null));
-    el.querySelector("form").addEventListener("submit", async (e) => {
+    el.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.go; sync(); }));
+    el.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => close(null)));
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      const errBox = el.querySelector(".alert");
+      const f = Object.fromEntries(new FormData(form));
+      const email = String(f.email || "").trim();
+      const fail = (text) => { errBox.hidden = false; errBox.textContent = text; };
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("כתובת האימייל לא תקינה");
+      if (mode === "register" && (String(f.name).trim().length < 2 || !/^[0-9+\-\s()]{7,20}$/.test(String(f.phone).trim())))
+        return fail("בדקו את השדות: שם של 2 תווים לפחות וטלפון תקין.");
+      if (mode !== "forgot" && String(f.password).length < 8) return fail("הסיסמה צריכה להכיל לפחות 8 תווים.");
+      submit.disabled = true;
       try {
-        const body = mode === "login" ? { email: f.email, password: f.password } : f;
-        const res = await api(`/auth/${mode}`, { method: "POST", body });
-        auth.set(res.token, res.user);
-        close(res.user);
+        const sb = await supa();
+        if (mode === "forgot") {
+          const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: new URL("reset.html", location.href).href });
+          if (error && error.code?.startsWith("over_")) throw error;
+          return done("אם קיים חשבון עם הכתובת הזו, שלחנו אליה קישור לבחירת סיסמה חדשה. הקישור תקף לזמן מוגבל.");
+        }
+        if (mode === "register") {
+          const { data, error } = await sb.auth.signUp({ email, password: f.password, options: {
+            data: { name: String(f.name).trim(), phone: String(f.phone).trim() },
+            emailRedirectTo: new URL("account.html", location.href).href } });
+          if (error) throw error;
+          if (!data.session) return done(`שלחנו מייל לאישור הכתובת ${email}. לחצו על הקישור שבו, ואז התחברו כאן. העיצוב שלכם נשמר בינתיים בדפדפן הזה.`);
+        } else {
+          const { error } = await sb.auth.signInWithPassword({ email, password: f.password });
+          if (error) throw error;
+        }
+        close(await auth.loadProfile());
       } catch (err) {
-        errBox.hidden = false;
-        errBox.textContent = err.body?.fields?.length ? "בדקו את השדות: שם, אימייל תקין, טלפון וסיסמה של 8 תווים לפחות." : err.message;
+        fail(authError(err));
+      } finally {
+        submit.disabled = false;
       }
     });
     sync();

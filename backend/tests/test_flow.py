@@ -2,6 +2,8 @@ import json
 
 from app import workflow
 
+from .conftest import make_token
+
 API = "/api/v1"
 
 
@@ -50,8 +52,7 @@ def test_save_and_submit_require_registration(client, customer):
 
 def test_other_customer_cannot_read(client, customer):
     conf = new_design(client, customer)
-    other = client.post(f"{API}/auth/register", json={"name": "אחר", "email": "other@example.com", "phone": "0500000000",
-                                                      "password": "secret-pass"}).json()["token"]
+    other = make_token("other@example.com")
     assert client.get(f"{API}/configurations/{conf['id']}", headers={"Authorization": f"Bearer {other}"}).status_code == 404
 
 

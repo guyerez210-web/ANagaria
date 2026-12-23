@@ -1,14 +1,12 @@
 """Idempotent bootstrap: tables, example rules/materials/catalog, and the admin account from env."""
 import logging
-import secrets
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import domain, settings
-from .db import Base, CatalogModel, Material, RuleSet, SessionLocal, User, engine
+from .db import Base, CatalogModel, Material, RuleSet, SessionLocal, engine
 from .rules import DEFAULTS
-from .security import hash_password
 
 log = logging.getLogger("seed")
 
@@ -50,17 +48,10 @@ def run(db: Session) -> None:
 
 
 def _ensure_admin(db: Session) -> None:
-    email, password = settings.ADMIN_EMAIL, settings.ADMIN_PASSWORD
-    if not email:
-        if not settings.IS_DEV or db.scalars(select(User).where(User.role == "admin")).first():
-            return
-        email, password = "admin@example.com", secrets.token_urlsafe(9)
-        log.warning("DEV admin created: %s / %s (set ADMIN_EMAIL / ADMIN_PASSWORD to choose)", email, password)
-    email = email.lower()
-    if db.scalars(select(User).where(User.email == email)).first() is None:
-        if not password:
-            raise RuntimeError("ADMIN_PASSWORD must be set with ADMIN_EMAIL")
-        db.add(User(email=email, name="הנגר", phone="", password_hash=hash_password(password), role="admin"))
+    """Admins sign in through Supabase Auth: the account whose confirmed email is ADMIN_EMAIL gets the admin
+    role on first sign-in (security._profile). Nothing to create here, and no password is ever stored."""
+    if not settings.ADMIN_EMAIL:
+        log.warning("ADMIN_EMAIL is not set: no account will get the admin role")
 
 
 def bootstrap() -> None:

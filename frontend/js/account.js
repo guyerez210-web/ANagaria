@@ -95,7 +95,9 @@ function overview(orders, designs) {
 }
 
 async function load() {
-  if (!auth.token) {
+  // An email confirmation link lands here: finish that sign-in before deciding what to show.
+  await auth.sync().catch(() => null);
+  if (!auth.user) {
     main.innerHTML = `<h1>האזור האישי</h1><p>התחברו כדי לראות את העיצובים וההזמנות שלכם.</p><button class="btn primary" data-login>כניסה</button>`;
     main.querySelector("[data-login]").onclick = async () => { if (await authModal("login")) location.reload(); };
     return;

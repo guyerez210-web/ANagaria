@@ -12,7 +12,7 @@ frontend/  HTML/CSS/JS · Three.js (CDN import map) · nginx Dockerfile for Rail
 ```bash
 cd backend
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # macOS/Linux: .venv/bin/pip
-ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=choose-one .venv/Scripts/python -m uvicorn app.main:app --port 8000
+.venv/Scripts/python -m uvicorn app.main:app --port 8000 --env-file .env   # settings: copy .env.example to .env
 
 cd ../frontend
 python -m http.server 5173          # open http://localhost:5173 (use "localhost", not 127.0.0.1: the sandbox payment redirects there)
@@ -54,7 +54,7 @@ One project, two environments (`development` ← `dev` branch, `production` ← 
 
 | Service | Root dir | Config | Required variables |
 |---|---|---|---|
-| backend | `backend` | `railway.json` (uvicorn, `/health`) | `APP_ENV=production`, `DATABASE_URL`, `SECRET_KEY`, `PAYMENT_WEBHOOK_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ORIGINS`, `PUBLIC_API_URL`, `FRONTEND_URL`, `ANTHROPIC_API_KEY` |
+| backend | `backend` | `railway.json` (uvicorn, `/health`) | `APP_ENV=production`, `DATABASE_URL`, `PAYMENT_WEBHOOK_SECRET`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `ADMIN_EMAIL`, `CORS_ORIGINS`, `PUBLIC_API_URL`, `FRONTEND_URL`, `ANTHROPIC_API_KEY` |
 | frontend | `frontend` | `Dockerfile` (nginx) | `API_URL` (backend URL of the same environment) |
 
 See `backend/.env.example`. Nothing has been deployed yet.
@@ -64,7 +64,7 @@ See `backend/.env.example`. Nothing has been deployed yet.
 - **T02/T03/T05:** prices, dimension rules, materials and catalog are *example* values (admin can edit them as versioned rules).
 - **T06:** only a built-in **sandbox** payment provider exists; live payments are blocked in code.
 - **T01:** voice uses browser speech APIs, not a realtime voice provider.
-- **T09:** auth is email + password (scrypt, signed tokens); Supabase Auth not wired.
+- **T09 (decided 2026-12-23):** Supabase Auth. The browser signs up, signs in, signs out and resets passwords with supabase-js and the publishable key, which it reads from `GET /api/v1/auth/config`. The backend verifies every access token against the project's JWKS (ES256/RS256 only; audience, issuer, expiry), links it to a `users` row on first sign-in, and takes the role only from that row. The account whose confirmed email is `ADMIN_EMAIL` becomes the admin. No Supabase secret key is used anywhere. Supabase dashboard settings: keep "Confirm email" on, set the minimum password length to 8, and add `http://localhost:5173/account.html` and `http://localhost:5173/reset.html` (and the production equivalents) to the redirect URLs.
 - **T10:** no email/SMS notifications; customers see revisions and payment links in the portal.
 - **T15:** no reject/cancel/refund flow.
 - **U04:** UI strings are Hebrew in place, not yet extracted for translation.

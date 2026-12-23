@@ -1,57 +1,43 @@
 """Auth, catalog and option endpoints."""
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import services
+from .. import services, settings
 from ..db import CatalogModel, Material, User, get_db
 from ..rules import active_rules
-from ..security import error, hash_password, make_token, require_user, verify_password
+from ..security import error, require_user
 
 router = APIRouter()
 
 
-class RegisterIn(BaseModel):
+class ProfileIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    email: EmailStr
     phone: str = Field(min_length=7, max_length=20, pattern=r"^[0-9+\-\s()]+$")
-    password: str = Field(min_length=8, max_length=200)
-
-
-class LoginIn(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=200)
 
 
 def user_view(user: User) -> dict:
     return {"id": user.id, "name": user.name, "email": user.email, "phone": user.phone, "role": user.role}
 
 
-@router.post("/auth/register")
-def register(body: RegisterIn, db: Session = Depends(get_db)):
-    user = User(name=body.name.strip(), email=body.email.lower(), phone=body.phone.strip(),
-                password_hash=hash_password(body.password))
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise error(409, "email_taken", "כבר קיים חשבון עם האימייל הזה. נסו להתחבר.") from exc
-    return {"token": make_token(user.id), "user": user_view(user)}
-
-
-@router.post("/auth/login")
-def login(body: LoginIn, db: Session = Depends(get_db)):
-    user = db.scalars(select(User).where(User.email == body.email.lower())).first()
-    if user is None or not verify_password(body.password, user.password_hash):
-        raise error(401, "bad_credentials", "האימייל או הסיסמה שגויים")
-    return {"token": make_token(user.id), "user": user_view(user)}
+@router.get("/auth/config")
+def auth_config():
+    """Public Supabase settings for the browser. The publishable key is meant to be public; no secret here."""
+    if not settings.SUPABASE_URL or not settings.SUPABASE_PUBLISHABLE_KEY:
+        raise error(503, "auth_not_configured", "ההתחברות עדיין לא הוגדרה בשרת")
+    return {"supabase_url": settings.SUPABASE_URL, "publishable_key": settings.SUPABASE_PUBLISHABLE_KEY}
 
 
 @router.get("/auth/me")
 def me(user: User = Depends(require_user)):
+    return user_view(user)
+
+
+@router.patch("/auth/me")
+def update_me(body: ProfileIn, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    user.name, user.phone = body.name.strip(), body.phone.strip()
+    db.commit()
     return user_view(user)
 
 

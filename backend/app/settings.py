@@ -15,20 +15,21 @@ if DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql
     # Supabase hands out plain postgres URLs; SQLAlchemy needs the driver name.
     DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.split("://", 1)[1]
 
-SECRET_KEY = _env("SECRET_KEY")
-if not SECRET_KEY:
-    if not IS_DEV:
-        raise RuntimeError("SECRET_KEY must be set outside development")
-    SECRET_KEY = secrets.token_hex(32)  # dev only: tokens reset on restart
-
-TOKEN_TTL_SECONDS = int(_env("TOKEN_TTL_SECONDS", str(7 * 24 * 3600)))
+# Supabase Auth (T09: decided 2026-12-23). Access tokens are verified with the project's public
+# signing keys (JWKS), so the backend holds no auth secret. The publishable key is public by design:
+# the frontend reads it from /api/v1/auth/config so it never has to live in a committed file.
+SUPABASE_URL = _env("SUPABASE_URL").rstrip("/")
+SUPABASE_PUBLISHABLE_KEY = _env("SUPABASE_PUBLISHABLE_KEY")
+SUPABASE_JWT_ISSUER = f"{SUPABASE_URL}/auth/v1" if SUPABASE_URL else ""
+SUPABASE_JWKS_URL = f"{SUPABASE_JWT_ISSUER}/.well-known/jwks.json" if SUPABASE_URL else ""
+SUPABASE_JWT_AUDIENCE = "authenticated"
 
 CORS_ORIGINS = [o.strip() for o in _env("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
 PUBLIC_API_URL = _env("PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
 FRONTEND_URL = _env("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 
-ADMIN_EMAIL = _env("ADMIN_EMAIL")
-ADMIN_PASSWORD = _env("ADMIN_PASSWORD")
+# The Supabase user with this (confirmed) email gets the admin role on first sign-in.
+ADMIN_EMAIL = _env("ADMIN_EMAIL").strip().lower()
 
 AI_MODEL = _env("AI_MODEL", "claude-opus-5-5")
 AI_EFFORT = _env("AI_EFFORT", "medium")

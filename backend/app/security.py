@@ -1,51 +1,75 @@
-"""Password hashing, signed bearer tokens, auth dependencies and a small rate limiter."""
-import base64
-import hashlib
-import hmac
-import secrets
+"""Supabase Auth token verification, the current-user dependencies and a small rate limiter."""
+import logging
 import time
 from collections import defaultdict, deque
 
+import jwt
 from fastapi import Depends, Header, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import settings
 from .db import User, get_db
 
+log = logging.getLogger("auth")
+ALGORITHMS = ["ES256", "RS256"]  # asymmetric only: a shared-secret (HS256) token is never accepted
 
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
-    return f"scrypt${salt.hex()}${digest.hex()}"
+_jwks: jwt.PyJWKClient | None = None
 
 
-def verify_password(password: str, stored: str) -> bool:
+def jwks_client() -> jwt.PyJWKClient:
+    """Public signing keys of the Supabase project, cached; replaced in tests."""
+    global _jwks
+    if _jwks is None:
+        if not settings.SUPABASE_JWKS_URL:
+            raise RuntimeError("SUPABASE_URL is not set")
+        _jwks = jwt.PyJWKClient(settings.SUPABASE_JWKS_URL, cache_keys=True, lifespan=600, timeout=5)
+    return _jwks
+
+
+def verify_token(token: str) -> dict | None:
+    """Claims of a valid Supabase access token for a signed-in (non-anonymous) user, else None."""
     try:
-        _, salt, digest = stored.split("$")
-    except ValueError:
-        return False
-    candidate = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1)
-    return hmac.compare_digest(candidate.hex(), digest)
+        key = jwks_client().get_signing_key_from_jwt(token).key
+        claims = jwt.decode(token, key, algorithms=ALGORITHMS, audience=settings.SUPABASE_JWT_AUDIENCE,
+                            issuer=settings.SUPABASE_JWT_ISSUER, leeway=30,
+                            options={"require": ["exp", "iat", "sub", "aud", "iss"]})
+    except (jwt.PyJWTError, RuntimeError) as exc:
+        log.info("rejected token: %s", type(exc).__name__)
+        return None
+    if claims.get("role") != "authenticated" or claims.get("is_anonymous") or not claims.get("email"):
+        return None
+    return claims
 
 
-def _sign(payload: str) -> str:
-    mac = hmac.new(settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+def _profile(db: Session, claims: dict) -> User:
+    """The users row for this Supabase user, created on first sign-in.
 
-
-def make_token(user_id: int) -> str:
-    payload = f"{user_id}.{int(time.time()) + settings.TOKEN_TTL_SECONDS}"
-    return f"{payload}.{_sign(payload)}"
-
-
-def read_token(token: str) -> int | None:
+    The role comes only from our database (and ADMIN_EMAIL), never from token metadata the user can edit.
+    Linking by email relies on Supabase's email confirmation, so an email in a token is one its owner proved.
+    """
+    sub, email = claims["sub"], claims["email"].strip().lower()
+    user = db.scalars(select(User).where(User.auth_user_id == sub)).first()
+    if user is not None:
+        return user
+    user = db.scalars(select(User).where(User.email == email, User.auth_user_id.is_(None))).first()
+    meta = claims.get("user_metadata") or {}
+    if user is None:
+        user = User(email=email, name=str(meta.get("name") or email.split("@")[0])[:120],
+                    phone=str(meta.get("phone") or "")[:40], role="customer")
+        db.add(user)
+    user.auth_user_id = sub
+    if settings.ADMIN_EMAIL and email == settings.ADMIN_EMAIL:
+        user.role = "admin"
     try:
-        uid, exp, sig = token.split(".")
-    except ValueError:
-        return None
-    if not hmac.compare_digest(sig, _sign(f"{uid}.{exp}")) or int(exp) < time.time():
-        return None
-    return int(uid)
+        db.commit()
+    except IntegrityError:  # a parallel first request created it, or the email belongs to another account
+        db.rollback()
+        user = db.scalars(select(User).where(User.auth_user_id == sub)).first()
+        if user is None:
+            raise error(409, "account_conflict", "החשבון הזה כבר מקושר למשתמש אחר. פנו אלינו.")
+    return user
 
 
 def error(status: int, code: str, message: str, **extra) -> HTTPException:
@@ -55,8 +79,10 @@ def error(status: int, code: str, message: str, **extra) -> HTTPException:
 def optional_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User | None:
     if not authorization or not authorization.startswith("Bearer "):
         return None
-    uid = read_token(authorization[7:])
-    return db.get(User, uid) if uid else None
+    claims = verify_token(authorization[7:])
+    if claims is None:
+        raise error(401, "auth_invalid", "ההתחברות פגה או לא תקינה. התחברו שוב.")
+    return _profile(db, claims)
 
 
 def require_user(user: User | None = Depends(optional_user)) -> User:

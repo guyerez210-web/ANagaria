@@ -29,7 +29,10 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str] = mapped_column(String(40), default="")
-    password_hash: Mapped[str] = mapped_column(String(300))
+    # legacy local passwords (before Supabase Auth); new accounts have none and sign in through Supabase
+    password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Supabase Auth user id (auth.users.id, a UUID), linked on first sign-in
+    auth_user_id: Mapped[str | None] = mapped_column(String(36), unique=True, index=True, nullable=True)
     role: Mapped[str] = mapped_column(String(20), default="customer")  # customer | admin (T12)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
